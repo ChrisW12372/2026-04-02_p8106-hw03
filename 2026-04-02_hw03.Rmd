@@ -21,6 +21,7 @@ library(corrplot)
 library(car)
 library(earth)
 library(pROC)
+library(MASS)
 ```
 
 
@@ -213,20 +214,103 @@ ggroc(list(roc_logit, roc_mars), legacy.axes = TRUE) +
 ```
 
 
+# Question c
+
+```{r}
+fit_lda <- lda(mpg_cat ~ ., data = df_auto_train)
+
+plot(fit_lda)
+```
 
 
 
+```{r}
+pred_lda_train <- predict(fit_lda)
+
+lda_scores <- tibble(
+  LD1 = pred_lda_train$x[, 1],
+  mpg_cat = df_auto_train$mpg_cat
+)
+
+
+ggplot(lda_scores, aes(x = mpg_cat, y = LD1, fill = mpg_cat)) +
+  geom_boxplot(alpha = 0.6) +
+  labs(title = "Linear Discriminant Scores by Class",
+       x = "mpg_cat", y = "LD1") +
+  theme_minimal()
+```
 
 
 
+# Question d
+
+## Fit the LDA Model with CV
+
+```{r}
+set.seed(202604)
+
+fit_lda_cv <- train(x = x_train, y = y_train,
+                    method = "lda",
+                    metric = "ROC",
+                    trControl = ctrl) 
+```
+
+
+## Compare the Performances within Training Data
+
+```{r}
+res2 <- resamples(list(
+  Logistic = fit_logit_penalized,
+  Mars = fit_mars,
+  LDA = fit_lda_cv
+))
+
+summary(res2)
+bwplot(res2, metric = "ROC")
+dotplot(res2, metric = "ROC")
+```
+
+
+## Performances on the Testing Data
+
+```{r}
+pred_lda <- predict(fit_lda_cv, newdata = x_test, type = "prob")[, "high"]
+
+roc_lda <- roc(y_test, pred_lda)
+
+auc <- c(roc_logit$auc[1], roc_mars$auc[1], roc_lda$auc[1])
+auc
+```
 
 
 
+## Plotting the Logistic Regression
+
+```{r}
+ggroc(roc_logit, colour = "blue", linewidth = 1.2) +
+  geom_abline(intercept = 0, slope = 1, linetype = "dashed", color = "gray") +
+  ggtitle("ROC Curve for Logistic Regression") +
+  annotate("text", x = 0.6, y = 0.2,
+           label = paste("AUC =", round(as.numeric(roc_logit$auc), 4))) +
+  theme_minimal()
+```
 
 
+# Question e
 
+```{r}
+pred_logit_type <- ifelse(pred_logit > 0.5, "high", "low")
 
+pred_logit_type <- factor(pred_logit_type, levels = levels(df_auto_test$mpg_cat))
 
+conf_mat <- confusionMatrix(
+  data = pred_logit_type,
+  reference = df_auto_test$mpg_cat,
+  positive = "high"
+)
+
+conf_mat
+```
 
 
 
