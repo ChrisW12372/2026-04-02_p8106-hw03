@@ -1,0 +1,240 @@
+---
+title: "2026-04-02_hw03"
+author: "Chris"
+date: "2026-04-02"
+output: 
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    theme: cosmo
+    css: style.css
+---
+
+
+```{r message=FALSE, include=FALSE}
+library(tidyverse)
+library(tidymodels)
+library(caret)
+library(glmnet)
+library(corrplot)
+library(car)
+library(earth)
+library(pROC)
+```
+
+
+# Some Initial Steps
+
+```{r message=FALSE}
+df_auto <- read_csv("data/auto.csv") |>
+  janitor::clean_names() |>
+  mutate(mpg_cat = factor(mpg_cat),
+         origin = factor(origin))
+```
+
+
+```{r}
+set.seed(202604)
+
+data_split <- initial_split(df_auto, prop = 0.7)
+
+df_auto_train <- training(data_split)
+df_auto_test <- testing(data_split)
+```
+
+
+```{r}
+ctrl <- trainControl(method = "cv", number = 10, classProbs = TRUE,
+                     summaryFunction = twoClassSummary)
+```
+
+
+# Question a
+
+
+## Make a Correlation Matrix
+
+```{r}
+vars_corr <- df_auto_train[, c("cylinders", "displacement", "horsepower",
+                      "weight", "acceleration", "year")]
+
+mat_corr <- cor(vars_corr)
+
+corrplot(mat_corr, method = "color", type = "upper", 
+         addCoef.col = "black", tl.col = "black", tl.srt = 45)
+```
+
+## Fit the Full Model
+
+```{r}
+fit_logit_full <- glm(mpg_cat ~ ., data = df_auto_train, family = binomial(link = "logit"))
+summary(fit_logit_full)
+```
+
+Calculate the VIF
+
+```{r}
+vif(fit_logit_full)
+```
+
+
+## Refit some Smaller Models
+
+```{r}
+fit_logit_small1 <- glm(mpg_cat ~ weight + year + origin + acceleration, 
+                        data = df_auto_train, family = binomial(link = "logit"))
+summary(fit_logit_small1)
+vif(fit_logit_small1)
+```
+
+
+
+```{r}
+fit_logit_small2 <- glm(mpg_cat ~ weight + year + origin, 
+                        data = df_auto_train, family = binomial(link = "logit"))
+summary(fit_logit_small2)
+vif(fit_logit_small2)
+```
+
+
+
+```{r}
+fit_logit_small3 <- glm(mpg_cat ~ weight + year + origin + cylinders + acceleration, 
+                        data = df_auto_train, family = binomial(link = "logit"))
+summary(fit_logit_small3)
+vif(fit_logit_small3)
+```
+
+
+```{r}
+fit_logit_small4 <- glm(mpg_cat ~ weight + year + origin + cylinders, 
+                        data = df_auto_train, family = binomial(link = "logit"))
+summary(fit_logit_small4)
+vif(fit_logit_small4)
+```
+
+
+```{r}
+anova(fit_logit_small1, fit_logit_full)
+anova(fit_logit_small2, fit_logit_full)
+anova(fit_logit_small3, fit_logit_full)
+anova(fit_logit_small4, fit_logit_full)
+```
+
+
+
+```{r}
+fit_logit_final <- fit_logit_small2
+```
+
+
+## Penalized Regression
+
+```{r}
+set.seed(202604)
+para_grid <- expand.grid(.alpha = seq(0, 1, length = 21), 
+                         .lambda = exp(seq(-8,-1, length = 50)))
+
+x_train <- model.matrix(mpg_cat ~ cylinders + displacement + horsepower +
+                          weight + acceleration + year + origin,
+                        data = df_auto_train)[, -1]
+
+y_train <- df_auto_train$mpg_cat
+
+fit_logit_penalized <- train(x = x_train, y = y_train,
+                             method = "glmnet",
+                             tuneGrid = para_grid,
+                             metric = "ROC",
+                             trControl = ctrl)
+fit_logit_penalized$bestTune
+
+coef_best <- coef(
+  fit_logit_penalized$finalModel,
+  s = fit_logit_penalized$bestTune$lambda
+)
+coef_best
+```
+
+
+# Question b
+
+
+## Fit the MARS Model
+
+```{r warning=FALSE}
+set.seed(202604)
+
+fit_mars <- train(mpg_cat ~ cylinders + displacement + horsepower + 
+                  weight + acceleration + year + origin,
+                  data = df_auto_train, 
+                  method = "earth",
+                  tuneGrid = expand.grid(degree = 1:4, nprune = 2:20),
+                  metric = "ROC",
+                  trControl = ctrl)
+```
+
+
+## Compare with Penalized Logistic Regression within the Training Data
+
+```{r}
+res <- resamples(list(Logistic = fit_logit_penalized, MARS = fit_mars))
+summary(res)
+bwplot(res, metric = "ROC")
+dotplot(res, metric = "ROC")
+```
+
+
+## Compare with Each Other Using Testing Data
+
+
+```{r}
+x_test <- model.matrix(mpg_cat ~ cylinders + displacement + horsepower +
+                          weight + acceleration + year + origin,
+                        data = df_auto_test)[, -1]
+
+y_test <- df_auto_test$mpg_cat
+
+
+pred_logit <- predict(fit_logit_penalized, newdata = x_test, type = "prob")[, "high"]
+pred_mars <- predict(fit_mars, newdata = df_auto_test, type = "prob")[, "high"]
+
+roc_logit <- roc(y_test, pred_logit)
+roc_mars <- roc(df_auto_test$mpg_cat, pred_mars)
+
+roc_logit
+roc_mars
+
+auc <- c(roc_logit$auc[1], roc_mars$auc[1])
+auc
+
+ggroc(list(roc_logit, roc_mars), legacy.axes = TRUE) +
+  geom_abline(intercept = 0, slope = 1, color = "grey")
+```
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
